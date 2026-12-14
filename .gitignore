@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 密钥文件，绝不能提交
+.env
+*.env
+!.env.example
+
+# 本地生成的早报
+output/
+
+# IDE / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# WorkBuddy 内部工作记录，不入仓库
+.workbuddy/

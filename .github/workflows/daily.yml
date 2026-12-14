@@ -1,0 +1,95 @@
+name: Daily Briefing
+
+# ============================================================
+#  每日早报 · 云端定时推送
+#  电脑关机也能发：任务跑在 GitHub 服务器上
+# ============================================================
+
+on:
+  schedule:
+    # GitHub Actions cron 用 UTC 时区，北京时间 = UTC + 8
+    # 北京 7:00 = UTC 23:00（前一天）
+    - cron: '0 23 * * *'
+    # 兜底重试：若 7:00 那次失败，7:30 / 8:00 / 8:30 再试
+    # main.py 会检查 state/push_state.json，已成功推送则自动跳过
+    - cron: '30 23 * * *'
+    - cron: '0 0 * * *'
+    - cron: '30 0 * * *'
+  # 允许在 Actions 页面手动点 "Run workflow" 测试
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制重发（忽略今日已推送记录）'
+        required: false
+        default: 'false'
+        type: boolean
+
+# 同一时刻只允许一个实例运行，避免并发重复推送
+concurrency:
+  group: daily-briefing
+  cancel-in-progress: false
+
+# 需要写权限：把推送状态提交回仓库
+permissions:
+  contents: write
+
+jobs:
+  briefing:
+    runs-on: ubuntu-latest
+    steps:
+      # 拉取仓库代码（含上次的推送状态）
+      - uses: actions/checkout@v4
+
+      # 安装 Python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          # 缓存 pip 依赖，加速后续运行
+          cache: 'pip'
+
+      # 安装依赖
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # 生成并推送早报
+      # 所有密钥通过 Secrets 注入，不写进代码
+      - name: Run daily briefing
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          LLM_ENABLE: ${{ secrets.LLM_ENABLE }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        # 手动触发且勾选 force 时加 --force
+        run: |
+          if [ "${{ inputs.force }}" = "true" ]; then
+            python main.py --force
+          else
+            python main.py
+          fi
+
+      # 把推送状态提交回仓库，供下一次重试判断"今天是否已发"
+      # 这同时起到保活作用：仓库有活动，60 天不会暂停定时任务
+      - name: Commit push state
+        if: success()
+        run: |
+          if [ -f state/push_state.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add state/push_state.json
+            # 只有内容变化时才提交，避免空 commit
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: 记录推送状态 $(date -u '+%Y-%m-%d %H:%M UTC')"
+              git push
+            fi
+          fi
+
+      # 把生成的早报存成构建产物，方便回看历史
+      - name: Upload briefing as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: briefing-${{ github.run_id }}
+          path: output/
+          retention-days: 7
