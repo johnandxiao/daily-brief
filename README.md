@@ -87,19 +87,41 @@ python main.py --split                 # 每个板块单独发一条消息
 
 ## 定时调度
 
-### 方案一：GitHub Actions（推荐，零成本）
+### 方案一：GitHub Actions（主力，保证每天必发）
+
+**电脑关机也能发** —— 任务跑在 GitHub 服务器上，与你的电脑无关。
+
+**每天必发的实现机制**：
+
+| 机制 | 说明 |
+|---|---|
+| 四次定时重试 | 北京时间 7:00 / 7:30 / 8:00 / 8:30 各尝试一次 |
+| 幂等跳过 | `state/push_state.json` 记录今日是否已成功推送，已发则自动跳过 |
+| 状态回写仓库 | 推送成功后 workflow 把状态 commit 回仓库，跨运行持久化 |
+| 并发锁 | `concurrency` 保证同一时刻只有一个实例，不会重复发 |
+| 自动保活 | 状态 commit 让仓库保持活跃，避免 60 天无活动导致定时任务被暂停 |
+
+也就是说：7:00 那次若因网络波动失败，7:30 会自动补发；补发成功后 8:00 和 8:30 自动跳过。
+**正常情况你只会收到一条消息。**
+
+**部署步骤**：
 
 1. 把项目推到 GitHub 仓库（`.env` 已被 `.gitignore` 排除，不会误传）
 2. 仓库 → Settings → Secrets and variables → Actions → New repository secret
-3. 添加 `WECOM_WEBHOOK`（或其他通道密钥）
-4. Actions 页面点 "Run workflow" 手动验证一次
-5. 之后每天北京时间 7:00 自动运行
+3. 添加 Secret：`WECOM_WEBHOOK`（必填，其他通道按需）
+4. Actions 页面 → Daily Briefing → Run workflow，手动验证一次
+5. 之后每天自动运行
 
-注意：免费版 cron 可能延迟几分钟到十几分钟；仓库 60 天无活动会暂停定时任务。
+**可选 Secret**：`GH_TOKEN`（GitHub API 提额）、`SERVERCHAN_KEY`、`PUSHPLUS_TOKEN`、
+`LLM_ENABLE`、`LLM_API_KEY`。
 
-### 方案二：本机 Windows 任务计划（已配置好）
+注意：免费版 cron 可能延迟几分钟到十几分钟，属正常现象。
 
-**当前已注册任务 `DailyBrief`**，每天 7:00 自动运行，无需再做操作。
+### 方案二：本机 Windows 任务计划（已配置，作为兜底）
+
+**当前已注册任务 `DailyBrief`**，每天 7:00 自动运行。  
+它与云端任务并行存在，**不会导致重复推送**——因为两者共用同一份 `state/push_state.json`，
+云端先推送成功后，本地任务会读到状态并自动跳过。
 
 ```powershell
 # 查看任务状态与下次运行时间
@@ -116,11 +138,17 @@ Unregister-ScheduledTask -TaskName "DailyBrief" -Confirm:$false
 
 | 项目 | 值 | 说明 |
 |---|---|---|
-| 触发时间 | 每天 07:00 | 下次运行 2026-12-13 07:00 |
-| 错过补跑 | 开启 | 7 点时电脑没开，开机后会自动补发 |
+| 触发时间 | 每天 07:00 | 云端已发则自动跳过 |
+| 错过补跑 | 开启 | 7 点时电脑没开，开机后会自动补跑（云端已发则跳过） |
 | 唤醒运行 | 开启 | 睡眠状态下会唤醒电脑 |
 | 超时限制 | 30 分钟 | 防止卡死进程长期占用 |
 | 登录类型 | Interactive | 需你处于登录状态，能正常继承代理和网络 |
+
+**云端跑通后，本地任务可以删掉**（保留也无害，有状态文件防重复）：
+
+```powershell
+Unregister-ScheduledTask -TaskName "DailyBrief" -Confirm:$false
+```
 
 **重要**：`Interactive` 意味着任务只在你已登录 Windows 时运行。这是好事——
 你的网络依赖本地代理（127.0.0.1），登录状态下才能正常继承代理环境变量。
