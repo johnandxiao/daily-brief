@@ -1,0 +1,27 @@
+name: Schedule Canary
+
+# ============================================================
+#  调度诊断「金丝雀」
+#
+#  用途：只跑 schedule、不读任何密钥、无任何副作用，只打印时间。
+#  用来区分两种故障：
+#    - 金丝雀也不触发 → GitHub 调度器够不到这个仓库（平台侧问题，等或提工单）
+#    - 金丝雀触发但 Daily Briefing 不触发 → 是主 workflow 的调度注册丢了
+#
+#  排查完成后可以直接删除本文件。
+# ============================================================
+
+on:
+  schedule:
+    # 每小时的第 7 和第 37 分钟，避开整点高峰
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print UTC time
+        run: |
+          echo "canary fired at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "runner: $(uname -a)"
